@@ -30,14 +30,23 @@ def add_tts_button(buttons: list, editor: Editor) -> None:
 
 
 def insert_tts_audio(editor: Editor) -> None:
-    """Generate TTS audio from current field text and insert [sound:filename]."""
-    # Get text from current field
-    text = editor.note.fields[editor.currentField]
-    if not text:
-        tooltip("No text in current field to generate audio.")
-        return
+    """Generate TTS audio from selected text or current field text."""
+    def on_text_received(text):
+        text = text.strip()
+        if not text:
+            # Если выделенного текста нет, берём весь текст текущего поля
+            text = editor.note.fields[editor.currentField].strip()
+            if not text:
+                tooltip("No text to generate audio.")
+                return
+        generate_tts(editor, text)
 
-    # Check for OpenAI API key
+    # Выполняем JS для получения выделенного текста
+    editor.web.evalWithCallback("window.getSelection().toString();", on_text_received)
+
+
+def generate_tts(editor: Editor, text: str) -> None:
+    """Generate TTS audio for given text and insert [sound:filename]."""
     config = mw.addonManager.getConfig(__name__)
     api_key = config.get("openai_api_key", "")
     if not api_key:
@@ -60,7 +69,7 @@ def insert_tts_audio(editor: Editor) -> None:
     data = json.dumps({
         "model": "gpt-4o-mini-tts",
         "input": text,
-        "voice": "alloy"  # Default voice; can be made configurable
+        "voice": "alloy"
     }).encode('utf-8')
 
     req = urllib.request.Request(url, data=data, headers=headers, method='POST')
@@ -68,14 +77,12 @@ def insert_tts_audio(editor: Editor) -> None:
         with urllib.request.urlopen(req) as response:
             if response.getcode() == 200:
                 audio_data = response.read()
-                # Save to temp file
                 with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as temp_file:
                     temp_file.write(audio_data)
                     temp_path = temp_file.name
 
-                # Add to Anki media
                 filename = editor.mw.col.media.addFile(temp_path)
-                os.unlink(temp_path)  # Clean up temp file
+                os.unlink(temp_path)
 
                 if filename:
                     tag = f"[sound:{filename}]"
@@ -83,13 +90,16 @@ def insert_tts_audio(editor: Editor) -> None:
                     editor.web.eval(f"pasteHTML('{tag}');")
                     tooltip("TTS audio added successfully.")
                     play(filename)
-
                 else:
                     tooltip("Failed to add audio to media.")
             else:
                 tooltip(f"OpenAI API error: {response.read().decode()}")
     except Exception as e:
-        tooltip(f"Error generating TTS: {str(e)} Bearer {api_key}")
+        tooltip(f"Error generating TTS: {str(e)}")
+
+
+# Append the hook to add the TTS button
+gui_hooks.editor_did_init_buttons.append(add_tts_button)
 
 
 # Append the hook to add the TTS button
